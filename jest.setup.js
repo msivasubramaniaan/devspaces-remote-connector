@@ -17,22 +17,11 @@ jest.mock('vscode', () => ({
   RemoteAuthorityResolver: jest.fn(),
   Disposable: jest.fn(),
 
-  EventEmitter: jest.fn().mockImplementation(() => {
-    const listeners = [];
-
-    return {
-      event: jest.fn((listener) => {
-        listeners.push(listener);
-        return { dispose: jest.fn() };
-      }),
-
-      fire: jest.fn((value) => {
-        listeners.forEach((listener) => listener(value));
-      }),
-
-      dispose: jest.fn(),
-    };
-  }),
+  EventEmitter: jest.fn().mockImplementation(() => ({
+    event: jest.fn(),
+    fire: jest.fn(),
+    dispose: jest.fn(),
+  })),
 
   Uri: {
     parse: jest.fn((uri) => ({ toString: () => uri })),
