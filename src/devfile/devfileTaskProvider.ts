@@ -1,4 +1,4 @@
-import {
+import type {
     V1alpha2DevWorkspaceSpecTemplateCommands,
     V1alpha2DevWorkspaceSpecTemplateCommandsItemsExecEnv
 } from '@devfile/api';

@@ -2,7 +2,7 @@ import * as k8s from '@kubernetes/client-node';
 import * as jsYaml from 'js-yaml';
 import { PassThrough } from 'stream';
 
-import {
+import type {
     V1alpha2DevWorkspaceSpecTemplate
 } from '@devfile/api';
 import { Logger } from '../util/Logger';

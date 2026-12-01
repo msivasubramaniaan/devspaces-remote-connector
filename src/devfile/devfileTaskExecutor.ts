@@ -5,7 +5,7 @@ import { PassThrough, Writable } from 'stream';
 
 import { ActiveConnectionInfo } from '../commands/remoteCommands';
 import { findWorkspacePodAndContainer } from '../kubernetes/KubeAuthHelper';
-import {
+import type {
     V1alpha2DevWorkspaceSpecTemplateCommandsItemsExecEnv
 } from '@devfile/api';
 
