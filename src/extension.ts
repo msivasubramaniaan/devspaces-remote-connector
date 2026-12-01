@@ -192,14 +192,7 @@ async function setupRemoteSession(context: vscode.ExtensionContext, effectiveRem
       kubeClientFactory
     );
 
-    const taskOutput = vscode.window.createOutputChannel(
-      'Devfile Tasks'
-    );
-
-    context.subscriptions.push(taskOutput);
-
     const devfileTaskProvider = new DevfileTaskProvider(
-      taskOutput,
       activeConn,
       () => kubeAuthHelper.requireKubeConfig(activeConn.clusterUrl)
     );
@@ -213,7 +206,7 @@ async function setupRemoteSession(context: vscode.ExtensionContext, effectiveRem
 
     // Preload asynchronously; do not block extension activation.
     void devfileTaskProvider.preloadTasks().catch(error => {
-      taskOutput.appendLine(
+      logger.error(
         `[Task Provider] Preload failed: ${String(error)}`
       );
     });

@@ -1,4 +1,3 @@
-import * as vscode from 'vscode';
 import * as k8s from '@kubernetes/client-node';
 import * as jsYaml from 'js-yaml';
 import { PassThrough } from 'stream';
@@ -6,6 +5,7 @@ import { PassThrough } from 'stream';
 import {
     V1alpha2DevWorkspaceSpecTemplate
 } from '@devfile/api';
+import { Logger } from '../util/Logger';
 
 type GetKubeConfig = () => Promise<k8s.KubeConfig>;
 
@@ -16,8 +16,9 @@ interface WorkspaceDevfileLocation {
 
 export class K8sFlattenedDevfileReader {
 
+    private readonly logger = Logger.getInstance();
+
     constructor(
-        private readonly channel: vscode.OutputChannel,
         private readonly getKubeConfig: GetKubeConfig,
         private readonly namespace: string,
         private readonly devworkspaceId: string
@@ -89,6 +90,31 @@ export class K8sFlattenedDevfileReader {
     ): Promise<WorkspaceDevfileLocation> {
 
         const containers = pod.spec?.containers ?? [];
+
+        // First, inspect environment variables from the Pod specification.
+        for (const container of containers) {
+            const flattenedDevfilePath = container.env?.find(
+                variable =>
+                    variable.name === 'DEVWORKSPACE_FLATTENED_DEVFILE'
+            )?.value;
+
+            if (flattenedDevfilePath) {
+                this.logger.debug(
+                    `[Devfile Reader] Found flattened Devfile path in container '${container.name}'.`
+                );
+
+                return {
+                    containerName: container.name,
+                    flattenedDevfilePath
+                };
+            }
+        }
+
+        // Fallback: discover dynamically using Kubernetes Exec.
+        this.logger.debug(
+            '[Devfile Reader] Environment variable not found in Pod specification. Falling back to container Exec.'
+        );
+
         const podName = pod.metadata?.name;
 
         if (!podName) {
@@ -104,15 +130,14 @@ export class K8sFlattenedDevfileReader {
                 );
 
                 if (path.trim()) {
-
                     return {
                         containerName: container.name,
                         flattenedDevfilePath: path.trim()
                     };
                 }
             } catch {
-                this.channel.appendLine(
-                    `[Devfile Reader] Container '${container.name}' does not expose the flattened Devfile variable.`
+                this.logger.debug(
+                    `[Devfile Reader] Unable to discover flattened Devfile in container '${container.name}'.`
                 );
             }
         }

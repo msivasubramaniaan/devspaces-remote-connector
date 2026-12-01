@@ -43,7 +43,8 @@
       {
         "type": "devfile",
         "required": [
-          "command"
+          "command",
+          "component"
         ],
         "properties": {
           "command": {
@@ -56,7 +57,7 @@
           },
           "component": {
             "type": "string",
-            "description": "Devfile component"
+            "description": "Devfile component used to execute the command"
           }
         }
       }
@@ -518,6 +519,7 @@
     "vsix:all": "npm run vsix"
   },
   "devDependencies": {
+    "@devfile/api": "^2.3.0-1757407014",
     "@types/jest": "^29.5.11",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^20.11.0",
@@ -534,7 +536,6 @@
     "typescript": "^5.5.0"
   },
   "dependencies": {
-    "@devfile/api": "^2.3.0-1757407014",
     "@kubernetes/client-node": "^1.0.0",
     "js-yaml": "^4.3.2"
   }

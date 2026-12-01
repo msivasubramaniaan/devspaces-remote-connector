@@ -43,6 +43,8 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
     readonly onDidWrite = this.writeEmitter.event;
     readonly onDidClose = this.closeEmitter.event;
 
+    private readonly abortController = new AbortController();
+
     private stdin?: PassThrough;
     private socket?: any;
     private closed = false;
@@ -71,10 +73,15 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
             return;
         }
 
-        this.stdin?.end();
+        this.closed = true;
+
+        this.abortController.abort();
+
+        this.stdin?.destroy();
         this.socket?.close();
 
-        this.finish(130);
+        this.closeEmitter.fire(130);
+
     }
 
     handleInput(data: string): void {
@@ -83,18 +90,23 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
 
     private async execute(): Promise<void> {
         try {
+            this.throwIfClosed();
+
             this.writeEmitter.fire(
                 `Connecting to DevSpaces workspace: ${this.conn.workspaceName}\r\n`
             );
 
             const kubeConfig = await this.getKubeConfig();
+            this.throwIfClosed();
 
-            const { podName, containerName: mainContainer } =
+            const { podName } =
                 await findWorkspacePodAndContainer(
                     kubeConfig,
                     this.conn.namespace,
                     this.conn.devworkspaceId
                 );
+
+            this.throwIfClosed();
 
             const coreApi = kubeConfig.makeApiClient(k8s.CoreV1Api);
 
@@ -103,83 +115,42 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
                 namespace: this.conn.namespace
             });
 
+            this.throwIfClosed();
+
             const availableContainers =
                 pod.spec?.containers?.map(container => container.name) ?? [];
 
-            // Resolve the Devfile component to its actual pod container.
-            const containerName = availableContainers.find(
+            const targetContainer = availableContainers.find(
                 name => name === this.component
             );
 
-            if (!containerName) {
-                if (
-                    this.component !== mainContainer ||
-                    !availableContainers.includes(mainContainer)
-                ) {
-                    throw new Error(
-                        `Unable to resolve Devfile component '${this.component}' ` +
-                        `to a container in pod '${podName}'. ` +
-                        `Available containers: ${availableContainers.join(', ')}`
-                    );
-                }
+            if (!targetContainer) {
+                throw new Error(
+                    `Unable to resolve Devfile component '${this.component}'. ` +
+                    `Available containers: ${availableContainers.join(', ')}`
+                );
             }
 
-            const targetContainer = containerName ?? mainContainer;
-
             const shellCommand = this.buildShellCommand();
+
+            this.throwIfClosed();
 
             this.writeEmitter.fire(
                 `Executing Devfile command in container '${targetContainer}'...\r\n\r\n`
             );
 
-            const exec = new k8s.Exec(kubeConfig);
-
-            this.stdin = new PassThrough();
-
-            const stdout = this.createOutputStream();
-            const stderr = this.createOutputStream();
-
-            this.socket = await exec.exec(
-                this.conn.namespace,
+            await this.startKubernetesExecution(
+                kubeConfig,
                 podName,
                 targetContainer,
-                ['/bin/sh', '-c', shellCommand],
-                stdout,
-                stderr,
-                this.stdin,
-                true,
-                (status: k8s.V1Status) => {
-                    const exitCause = status.details?.causes?.find(
-                        cause => cause.reason === 'ExitCode'
-                    );
-
-                    const parsedExitCode = Number(exitCause?.message);
-
-                    const exitCode =
-                        status.status === 'Success'
-                            ? 0
-                            : Number.isFinite(parsedExitCode)
-                                ? parsedExitCode
-                                : 1;
-
-                    this.finish(exitCode);
-                }
+                shellCommand
             );
 
-            this.socket.on('error', (error: Error) => {
-                this.writeEmitter.fire(
-                    `\r\nKubernetes exec error: ${error.message}\r\n`
-                );
-                this.finish(1);
-            });
-
-            this.socket.on('close', () => {
-                if (!this.closed) {
-                    this.finish(1);
-                }
-            });
-
         } catch (error) {
+            if (this.abortController.signal.aborted) {
+                return;
+            }
+
             const message = error instanceof Error
                 ? error.message
                 : String(error);
@@ -190,6 +161,74 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
 
             this.finish(1);
         }
+    }
+
+    private async startKubernetesExecution(
+        kubeConfig: k8s.KubeConfig,
+        podName: string,
+        containerName: string,
+        shellCommand: string
+    ): Promise<void> {
+        this.throwIfClosed();
+
+        const exec = new k8s.Exec(kubeConfig);
+
+        this.stdin = new PassThrough();
+
+        const stdout = this.createOutputStream();
+        const stderr = this.createOutputStream();
+
+        const socket = await exec.exec(
+            this.conn.namespace,
+            podName,
+            containerName,
+            ['/bin/sh', '-c', shellCommand],
+            stdout,
+            stderr,
+            this.stdin,
+            true,
+            (status: k8s.V1Status) => {
+                const exitCause = status.details?.causes?.find(
+                    cause => cause.reason === 'ExitCode'
+                );
+
+                const parsedExitCode = Number(exitCause?.message);
+
+                this.finish(
+                    status.status === 'Success'
+                        ? 0
+                        : Number.isFinite(parsedExitCode)
+                            ? parsedExitCode
+                            : 1
+                );
+            }
+        );
+
+        // Cancellation may happen while exec.exec() is awaiting.
+        if (this.closed) {
+            socket.close();
+            return;
+        }
+
+        this.socket = socket;
+
+        socket.on('error', (error: Error) => {
+            if (this.closed) {
+                return;
+            }
+
+            this.writeEmitter.fire(
+                `\r\nKubernetes exec error: ${error.message}\r\n`
+            );
+
+            this.finish(1);
+        });
+
+        socket.on('close', () => {
+            if (!this.closed) {
+                this.finish(1);
+            }
+        });
     }
 
     private buildShellCommand(): string {
@@ -215,36 +254,26 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
     }
 
     private resolveWorkingDirectory(): string {
-        let resolved = this.workdir;
-
         const workspaceFolder =
             vscode.workspace.workspaceFolders?.[0]?.uri.path;
 
-        const projectSource =
-            this.conn.projectFolder ?? workspaceFolder;
+        const variables: Record<string, string | undefined> = {
+            PROJECT_SOURCE: this.conn.projectFolder ?? workspaceFolder,
+            PROJECTS_ROOT: '/projects'
+        };
 
-        // Resolve PROJECT_SOURCE.
-        if (resolved.includes('${PROJECT_SOURCE}')) {
-            if (!projectSource) {
-                throw new Error(
-                    'Unable to resolve ${PROJECT_SOURCE}: workspace folder not found.'
-                );
+        const variablePattern = /\$\{([A-Z_]+)\}|\$([A-Z_]+)/g;
+
+        const resolved = this.workdir.replace(
+            variablePattern,
+            (match, bracedName, plainName) => {
+                const variableName = bracedName ?? plainName;
+                const value = variables[variableName];
+
+                // Preserve variables that should be expanded inside the container.
+                return value ?? match;
             }
-
-            resolved = resolved.replaceAll(
-                '${PROJECT_SOURCE}',
-                projectSource
-            );
-        }
-
-        // Resolve PROJECTS_ROOT.
-        // Preserve other variables for expansion inside the container.
-        if (resolved.includes('${PROJECTS_ROOT}')) {
-            resolved = resolved.replaceAll(
-                '${PROJECTS_ROOT}',
-                '/projects'
-            );
-        }
+        );
 
         return this.normalizeContainerPath(resolved);
     }
@@ -277,6 +306,12 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
         });
     }
 
+    private throwIfClosed(): void {
+        if (this.abortController.signal.aborted) {
+            throw new Error('Devfile task execution was cancelled.');
+        }
+    }
+
     private finish(exitCode: number): void {
         if (this.closed) {
             return;
@@ -284,6 +319,9 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
 
         this.closed = true;
 
+        this.stdin?.destroy();
+
         this.closeEmitter.fire(exitCode);
+
     }
 }
