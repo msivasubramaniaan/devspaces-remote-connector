@@ -5,33 +5,72 @@ jest.mock('vscode', () => ({
       get: jest.fn((key, defaultValue) => defaultValue),
     })),
   },
+
   env: {
     appName: 'Visual Studio Code',
   },
+
   extensions: {
     getExtension: jest.fn(() => undefined),
   },
+
   RemoteAuthorityResolver: jest.fn(),
   Disposable: jest.fn(),
-  EventEmitter: jest.fn().mockImplementation(() => ({
-    event: jest.fn(),
-    fire: jest.fn(),
-    dispose: jest.fn(),
-  })),
+
+  EventEmitter: jest.fn().mockImplementation(() => {
+    const listeners = [];
+
+    return {
+      event: jest.fn((listener) => {
+        listeners.push(listener);
+        return { dispose: jest.fn() };
+      }),
+
+      fire: jest.fn((value) => {
+        listeners.forEach((listener) => listener(value));
+      }),
+
+      dispose: jest.fn(),
+    };
+  }),
+
   Uri: {
     parse: jest.fn((uri) => ({ toString: () => uri })),
   },
+
+  // VS Code Task API mocks
+  TaskScope: {
+    Workspace: 2,
+  },
+
+  CustomExecution: jest.fn().mockImplementation(callback => ({
+    callback,
+  })),
+
+  Task: jest.fn().mockImplementation(
+    (definition, scope, name, source, execution, problemMatchers) => ({
+      definition,
+      scope,
+      name,
+      source,
+      execution,
+      problemMatchers,
+    })
+  ),
+
   window: {
     showErrorMessage: jest.fn(),
     showInformationMessage: jest.fn(),
     showWarningMessage: jest.fn(),
     showQuickPick: jest.fn(),
     showInputBox: jest.fn(),
+
     createOutputChannel: jest.fn(() => ({
       appendLine: jest.fn(),
       show: jest.fn(),
     })),
   },
+
   commands: {
     registerCommand: jest.fn(),
     executeCommand: jest.fn(),

@@ -187,11 +187,27 @@ export class K8sFlattenedDevfileReader {
         );
 
         return new Promise<string>((resolve, reject) => {
+            let settled = false;
+
+            const finish = (error?: Error) => {
+                if (settled) {
+                    return;
+                }
+
+                settled = true;
+
+                if (error) {
+                    reject(error);
+                } else {
+                    resolve(output.trim());
+                }
+            };
+
             websocket.on('close', () => {
                 if (commandStatus?.status === 'Success') {
-                    resolve(output.trim());
+                    finish();
                 } else {
-                    reject(
+                    finish(
                         new Error(
                             `Command failed in container '${containerName}'. ` +
                             `Status: ${JSON.stringify(commandStatus)}. ` +
@@ -202,12 +218,10 @@ export class K8sFlattenedDevfileReader {
             });
 
             websocket.on('error', (error: Error) => {
-                reject(error);
+                finish(error);
             });
         });
     }
-
-
 
     private async readFileFromPod(
         podName: string,
