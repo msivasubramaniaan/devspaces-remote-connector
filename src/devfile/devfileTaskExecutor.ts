@@ -43,8 +43,6 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
     readonly onDidWrite = this.writeEmitter.event;
     readonly onDidClose = this.closeEmitter.event;
 
-    private readonly abortController = new AbortController();
-
     private stdin?: PassThrough;
     private socket?: any;
     private closed = false;
@@ -74,8 +72,6 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
         }
 
         this.closed = true;
-
-        this.abortController.abort();
 
         this.stdin?.destroy();
         this.socket?.close();
@@ -147,7 +143,7 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
             );
 
         } catch (error) {
-            if (this.abortController.signal.aborted) {
+            if (this.closed) {
                 return;
             }
 
@@ -204,13 +200,12 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
             }
         );
 
-        // Cancellation may happen while exec.exec() is awaiting.
+        this.socket = socket;
+
         if (this.closed) {
             socket.close();
             return;
         }
-
-        this.socket = socket;
 
         socket.on('error', (error: Error) => {
             if (this.closed) {
@@ -241,6 +236,11 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
         }
 
         for (const variable of this.env ?? []) {
+            if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable.name)) {
+                throw new Error(
+                    `Invalid environment variable name: ${variable.name}`
+                );
+            }
             parts.push(
                 `export ${variable.name}=${this.shellQuote(variable.value)}`
             );
@@ -307,7 +307,7 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
     }
 
     private throwIfClosed(): void {
-        if (this.abortController.signal.aborted) {
+        if (this.closed) {
             throw new Error('Devfile task execution was cancelled.');
         }
     }
@@ -322,6 +322,5 @@ class KubernetesTaskTerminal implements vscode.Pseudoterminal {
         this.stdin?.destroy();
 
         this.closeEmitter.fire(exitCode);
-
     }
 }
